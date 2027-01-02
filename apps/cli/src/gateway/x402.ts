@@ -18,8 +18,8 @@ export const PAYMENT_RESPONSE_HEADER = 'payment-response'
 export const DEFAULT_MAX_TIMEOUT_SECONDS = 300
 /** The least validity a payment must have left for a facilitator to land it. */
 export const MIN_REMAINING_VALIDITY_SECS = 6
-/** Failures of a settlement that leave open whether the payment settled. */
-const UNKNOWN_OUTCOMES = new Set(['settlement_pending', 'unexpected_settle_error', 'unexpected_canton_ledger_error'])
+/** How x402 names the reasons why a payment has not settled. Any other, such as `settlement_pending`, leaves that open. */
+const REFUSAL = /^(invalid|insufficient|unsupported)_/
 
 export interface X402Asset {
   /** CAIP-2 network id, e.g. `eip155:8453` for Base. */
@@ -265,7 +265,7 @@ export class X402Facilitator {
     const answer = body as SettlementResponse
     const { success, transaction, errorReason } = answer
     const settled = success === true && transaction
-    const refused = success === false && errorReason && !UNKNOWN_OUTCOMES.has(errorReason)
+    const refused = success === false && REFUSAL.test(errorReason ?? '')
     if (status === 429 || status >= 500 || !(settled || refused)) throw new Error(`Facilitator /settle answered ${status}: ${errorReason || 'no outcome'}`)
     return answer
   }

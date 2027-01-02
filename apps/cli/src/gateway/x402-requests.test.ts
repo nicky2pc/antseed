@@ -482,9 +482,14 @@ test('an answer that is not paid for is not sent, and waits a day for another pa
   assert.equal((await ask('bob-6')).status, 200)
 
   // The log has one line for it, whatever the facilitator says.
-  answers.settle = (res) => json(res, 400, { success: false, errorReason: 'first\nsecond', transaction: '' })
+  answers.settle = (res) => json(res, 400, { success: false, errorReason: 'invalid_first\nsecond', transaction: '' })
   assert.equal((await ask('carol-1')).status, 402)
-  assert.equal(logged.at(-1), 'gateway got no payment for an answer: payer=carol first second')
+  assert.equal(logged.at(-1), 'gateway got no payment for an answer: payer=carol invalid_first second')
+  // x402 has reasons that begin in other ways, too.
+  for (const errorReason of ['insufficient_funds', 'unsupported_scheme']) {
+    answers.settle = (res) => json(res, 200, { success: false, errorReason, transaction: '' })
+    assert.equal((await ask('carol-1')).required!.error, errorReason)
+  }
 })
 
 test('an answer is sold only under the file and routing policy that it was made under', async (t) => {
@@ -542,7 +547,7 @@ test('a payment with an unknown outcome is answered 503, never 402', async (t) =
   const lost: Answer[] = [
     (res) => json(res, 200, { success: false, errorReason: 'settlement_pending' }),
     (res) => json(res, 200, { success: false, errorReason: 'unexpected_settle_error' }),
-    (res) => json(res, 200, { success: false, errorReason: 'unexpected_canton_ledger_error' }),
+    (res) => json(res, 200, { success: false, errorReason: 'another_reason' }),
     (res) => json(res, 200, { success: false, errorReason: null }),
     (res) => json(res, 200, { success: true, transaction: '' }),
     (res) => json(res, 400, { errorReason: 'rate_limited' }),
