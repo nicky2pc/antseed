@@ -467,8 +467,8 @@ test('an answer that is not paid for is not sent, and waits a day for another pa
   // It is sold now.
   assert.equal((await ask('alice-4')).answer.id, 4)
 
-  for (const [payment, wait, id] of [['alice-5', DAY_MS, 5], ['alice-6', DAY_MS + 1, 7]] as const) {
-    await askInVain(payment)
+  for (const [refused, payment, wait, id] of [['alice-5', 'alice-6', DAY_MS, 5], ['alice-7', 'alice-8', DAY_MS + 1, 7]] as const) {
+    await askInVain(refused)
     t.mock.timers.tick(wait)
     assert.equal((await ask(payment)).answer.id, id)
   }
@@ -630,6 +630,23 @@ test('an answer is sold once, also when nobody knows whether its payment settled
   assert.equal(served.length, 5)
 })
 
+test('a payment that settled although it was refused gets its answer, until another one buys that', async (t) => {
+  const { paid, answers, served, ask } = await sell(t)
+  const { settle } = answers
+  answers.settle = (res) => json(res, 200, { success: false, errorReason: 'invalid_exact_canton_execute_failed', transaction: '' })
+  for (const payment of ['alice-1', 'bob-1', 'alice-1', 'bob-1', 'carol-1', 'carol-2']) assert.equal((await ask(payment)).required!.error, 'invalid_exact_canton_execute_failed')
+  assert.equal(served.length, 3)
+  answers.settle = settle
+  for (const payment of ['alice-1', 'bob-1', 'carol-3']) paid.add(payment)
+  assert.equal((await ask('alice-1', request(5))).required!.error, 'duplicate_settlement')
+  const { status, answer, receipt } = await ask('alice-1')
+  assert.deepEqual([status, answer.id, receipt], [200, 1, receiptOf('alice-1')])
+  assert.equal((await ask('bob-2')).answer.id, 2)
+  assert.equal((await ask('bob-1')).required!.error, 'invalid_exact_canton_payment_already_settled')
+  // One that had settled before it came here buys nothing, also after others were refused for the same answer.
+  assert.equal((await ask('carol-3')).required!.error, 'invalid_exact_canton_payment_already_settled')
+})
+
 test('a payment that two gateways send at once buys its answer, also when one of them is refused', async (t) => {
   const { answers, logged, served, startAnother, open, ask, holdBack } = await sell(t)
   const { settle } = answers
@@ -699,18 +716,27 @@ test('one ledger transaction buys one answer, whatever header it comes in', asyn
   const startPayment = (paymentId: string, answerId: number) => store.startAnswerPayment({ answerId, termsHash: 'terms', paymentId, signature: 'signature', maxInputBytes: 2, facilitator: facilitatorUrl, requirements: requirements! })
   const answerId = insertAnswer('dave')
   startPayment('dave-1', answerId)
+  store.incrementAnswerPaymentAttempts('dave-1')
   assert.throws(() => startPayment('dave-2', answerId), /another payment buys this answer/)
   assert.throws(() => startPayment('dave-1', insertAnswer('dave')), /UNIQUE constraint failed: sold_answers.payment_id/)
   // A payment that has settled stays, also when the ledger refuses it once more, and so does the name of its transaction.
   store.settleAnswerPayment('dave-1', 'update-of-dave-1')
   store.settleAnswerPayment('dave-1', '')
-  store.cancelAnswerPayment('dave-1')
+  store.incrementAnswerPaymentAttempts('dave-1')
+  assert.equal(store.refuseAnswerPayment('dave-1', false), false)
   assert.equal(store.getSoldRequest('dave-1')!.transaction, 'update-of-dave-1')
-  // A payment is not sent once another gateway has freed its answer.
-  startPayment('erin-1', insertAnswer('erin'))
-  store.incrementAnswerPaymentAttempts('erin-1')
-  assert.equal(store.cancelAnswerPayment('erin-1'), true)
-  assert.throws(() => store.incrementAnswerPaymentAttempts('erin-1'), /buys no answer any more/)
+  // One that two gateways send at once is refused when both of them are, and counts as sent from then on.
+  const nextId = insertAnswer('erin')
+  const send = () => store.incrementAnswerPaymentAttempts('erin-1')
+  startPayment('erin-1', nextId)
+  assert.deepEqual([send(), send()], [1, 2])
+  assert.deepEqual([store.refuseAnswerPayment('erin-1', false), store.refuseAnswerPayment('erin-1', false)], [false, true])
+  startPayment('erin-1', nextId)
+  assert.equal(send(), 3)
+  // It is not sent once another payment buys the answer.
+  store.refuseAnswerPayment('erin-1', false)
+  startPayment('erin-2', nextId)
+  assert.throws(send, /buys no answer any more/)
 })
 
 test('a payment is for one gateway: another one that sells for the same party gives nothing for it', async (t) => {

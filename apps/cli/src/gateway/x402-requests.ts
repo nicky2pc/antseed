@@ -372,7 +372,7 @@ export class X402Requests {
 
   /** Settles the payment for an answer. Throws when the outcome is not known: the client may have paid. */
   private async _settle({ payment, paymentId, stop }: Sale, { facilitator, requirements }: SoldRequestRecord): Promise<Settlement> {
-    // If so, the outcome of an earlier attempt is unknown, or another gateway on the same data folder still waits for it.
+    // If so, an earlier attempt was refused, its outcome is unknown, or another gateway on the same data folder still waits for it.
     const sentBefore = this._store.incrementAnswerPaymentAttempts(paymentId) > 1
     const { success, transaction, errorReason } = await facilitatorAt(facilitator, stop.signal).settleOrThrow(payment, requirements)
     // A payment that was sent before and has settled since has paid for this sale: its `memo` names this gateway, and the store keeps one sale for it.
@@ -382,7 +382,7 @@ export class X402Requests {
     if (settled && this._store.settleAnswerPayment(paymentId, settlement.transaction)) return settlement
     const refusal = settled ? DUPLICATE : errorReason
     // The ledger refuses a payment that it has executed, so this one may have settled the other time.
-    if (!this._store.cancelAnswerPayment(paymentId)) throw new Error(`a payment that was sent more than once is refused: ${refusal}`)
+    if (!this._store.refuseAnswerPayment(paymentId, errorReason === ALREADY_SETTLED)) throw new Error(`a payment that was sent more than once is refused: ${refusal}`)
     return { success: false, transaction, errorReason: refusal }
   }
 

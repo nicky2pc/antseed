@@ -849,7 +849,7 @@ export class GatewayStore {
     // Through the index of unpaid answers: SQLite would otherwise read those of all payers.
     const id = this._stmt(`
       SELECT id FROM sold_answers INDEXED BY sold_answers_unpaid
-      WHERE payer = ? AND request_hash = ? AND terms_hash = ? AND created_at >= ? AND payment_id IS NULL AND settled_at IS NULL LIMIT 1
+      WHERE payer = ? AND request_hash = ? AND terms_hash = ? AND created_at >= ? AND times_refused = times_sent AND settled_at IS NULL LIMIT 1
     `).pluck().get(payer, requestHash, termsHash, this._now() - SOLD_REQUEST_TTL_MS) as number | undefined
     return id ?? null
   }
@@ -858,8 +858,8 @@ export class GatewayStore {
   countUnpaidAnswers(payer: string, termsHash: string): number {
     return this._count(`
       SELECT COUNT(*) AS count FROM sold_answers INDEXED BY sold_answers_unpaid
-      WHERE payer = ? AND settled_at IS NULL AND (sent_at >= ? OR (payment_id IS NULL AND terms_hash = ? AND created_at >= ?))
-    `, payer, this._now() - PAYMENT_OPEN_MS, termsHash, this._now() - SOLD_REQUEST_TTL_MS)
+      WHERE payer = ? AND settled_at IS NULL AND CASE WHEN times_refused = times_sent THEN terms_hash = ? AND created_at >= ? ELSE sent_at >= ? END
+    `, payer, termsHash, this._now() - SOLD_REQUEST_TTL_MS, this._now() - PAYMENT_OPEN_MS)
   }
 
   soldAnswerBytes(): number {
@@ -873,8 +873,9 @@ export class GatewayStore {
 
   /** Keeps an unpaid answer for this payment alone, before that is sent to be settled. Throws if it is no longer for sale under these terms. */
   startAnswerPayment(payment: Pick<SoldRequestRecord, 'signature' | 'facilitator' | 'requirements'> & { answerId: number; termsHash: string; paymentId: string; maxInputBytes: number }): SoldRequestRecord {
-    this._stmt('UPDATE sold_answers SET payment_id = ?, signature = ?, max_input_bytes = ?, facilitator = ?, requirements = ?, sent_at = ? WHERE id = ? AND terms_hash = ? AND payment_id IS NULL')
-      .run(payment.paymentId, payment.signature, payment.maxInputBytes, payment.facilitator, JSON.stringify(payment.requirements), this._now(), payment.answerId, payment.termsHash)
+    // If another gateway on this data folder has just sent this payment for the answer, its attempts still count.
+    this._stmt('UPDATE sold_answers SET payment_id = ?, signature = ?, max_input_bytes = ?, facilitator = ?, requirements = ?, sent_at = ?, times_sent = 0, times_refused = 0 WHERE id = ? AND terms_hash = ? AND times_refused = times_sent AND payment_id IS NOT ?')
+      .run(payment.paymentId, payment.signature, payment.maxInputBytes, payment.facilitator, JSON.stringify(payment.requirements), this._now(), payment.answerId, payment.termsHash, payment.paymentId)
     const sold = this.getSoldRequest(payment.paymentId)
     if (!sold) throw new Error('another payment buys this answer, or the routing policy has changed since it was made')
     return sold
@@ -893,9 +894,14 @@ export class GatewayStore {
       .run(this._now(), transaction, paymentId).changes > 0
   }
 
-  /** Lets another payment buy the answer, after this one was refused. False if this one was also sent another time: it may have settled then. */
-  cancelAnswerPayment(paymentId: string): boolean {
-    return this._stmt('UPDATE sold_answers SET payment_id = NULL, signature = NULL, max_input_bytes = NULL, facilitator = NULL, requirements = NULL, sent_at = NULL, times_sent = 0 WHERE payment_id = ? AND times_sent = 1').run(paymentId).changes > 0
+  /**
+   * Lets another payment buy the answer, after this one was refused. Until one does, this one can still turn out to have
+   * settled, unless it was refused because it had paid for something else: then it counts as not sent.
+   * False if the outcome of another attempt is unknown: the payment may have settled then.
+   */
+  refuseAnswerPayment(paymentId: string, paidForAnother: boolean): boolean {
+    const change = paidForAnother ? 'times_sent = times_sent - 1' : 'times_refused = times_refused + 1'
+    return this._stmt(`UPDATE sold_answers SET ${change} WHERE payment_id = ? RETURNING times_refused = times_sent`).pluck().get(paymentId) === 1
   }
 
   // ── Workspaces ──────────────────────────────────────────────────────────

@@ -561,9 +561,10 @@ export const MIGRATIONS: readonly string[] = [
   // is kept a day after that was sent, and a day after it has settled. `terms_hash` is the file and the routing policy
   // that it was made under: while it waits, it is for sale only under these. `payment_id` is the payment once it was sent
   // to be settled: the hash of the transaction that its payer signed, with `signature`. `max_input_bytes` is how long its
-  // request could be then, `facilitator` the URL that it was sent to, `requirements` what it has to pay, and `times_sent`
-  // how often it was sent. `settled_at` is when the gateway learned that it has settled, and `transaction_id` the ledger
-  // transaction, if the facilitator has named it. The request itself is not kept, only a hash.
+  // request could be then, `facilitator` the URL that it was sent to, `requirements` what it has to pay, `times_sent` how
+  // often it was sent, and `times_refused` how often it was refused then: if each time, another payment can buy the answer.
+  // `settled_at` is when the gateway learned that it has settled, and `transaction_id` the ledger transaction, if the
+  // facilitator has named it. The request itself is not kept, only a hash.
   `
   CREATE TABLE sold_answers (
     id INTEGER PRIMARY KEY,
@@ -579,6 +580,7 @@ export const MIGRATIONS: readonly string[] = [
     requirements TEXT,
     sent_at INTEGER,
     times_sent INTEGER NOT NULL DEFAULT 0,
+    times_refused INTEGER NOT NULL DEFAULT 0,
     settled_at INTEGER,
     transaction_id TEXT UNIQUE
   );

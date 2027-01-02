@@ -377,7 +377,7 @@ Allow only sellers you trust, because a seller reports the tokens it bills. To k
 
 The key needs a spend limit, because a seller is paid before you are. Without an active key that has one, clients get a `503` and are not asked to pay.
 
-If the first attempt to settle a payment is refused, its client doesn't get the answer. For a day, the same payer can still buy it with another payment, as long as the file below and the key's routing policy stay the same. If the outcome of an attempt is unknown, the answer stays with that payment, even if the payment is refused later. Another payment then buys a new answer, which costs you again.
+If a payment is refused, its client doesn't get the answer. For a day, the same payer can still buy it with another payment, as long as the file below and the key's routing policy stay the same. Until another one buys it, the refused payment still gets it if it turns out to have settled. If the outcome of an attempt is unknown, the answer stays with that payment, even if the payment is refused later. Another payment then buys a new answer, which costs you again.
 
 A payer with four unpaid answers gets no more. Each counts for as long as it can still be bought, or for ten minutes if the outcome of its payment is unknown. But one client can have many Canton parties, so only the key's limit bounds what unpaid and failed answers can cost you.
 
@@ -416,7 +416,7 @@ The flow is standard x402 v2:
 If no seller gives a whole answer, the client pays nothing. One that is empty, or that reaches `max_tokens`, is whole. x402 client libraries sign a new payment for every call, also when an SDK tries again by itself. So a client that doesn't want to pay twice has to turn off its SDK's automatic retries, and to keep its `PAYMENT-SIGNATURE` header itself:
 
 - **`5xx` or a lost connection:** within a day, the client sends the same request with the same `PAYMENT-SIGNATURE` again. Once the facilitator has said that the payment settled, it gets its answer, for another day, even if you have changed the file since. So does anyone else who has both: keep that header out of logs.
-- **`402` to a request with a payment:** `error` says why. `duplicate_settlement` and `invalid_exact_canton_payment_already_settled` mean that the payment was used before. If it bought an answer from this gateway within the last day, the client gets that with the original request and the same `PAYMENT-SIGNATURE`. Otherwise, it has to ask you.
+- **`402` to a request with a payment:** `error` says why. `duplicate_settlement` and `invalid_exact_canton_payment_already_settled` mean that the payment was used before. If it bought an answer from this gateway within the last day, the client gets that with the original request and the same `PAYMENT-SIGNATURE`. Otherwise, it has to ask you. After any other error, a payment can still turn out to have settled. Then the same request with the same `PAYMENT-SIGNATURE` gets the answer, as long as no new payment has bought it.
 - **A new payment:** the client signs one only after it has checked on Canton that the last one has expired without charging its wallet. The status of a response doesn't prove that.
 
 Before you refund a payment, wait two days, because until then its client can still get the answer. Then check in the transactions of your Canton party whether the payment settled. The gateway's log can miss that, for example when the facilitator's answer got lost. A line with `tx=…` in the log means that the payment settled, not that its client got the answer.
